@@ -1,0 +1,224 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ─── Users & Auth ───────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  timezone     String   @default("UTC")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Relations
+  refreshTokens   RefreshToken[]
+  categories      Category[]
+  tasks           Task[]
+  habits          Habit[]
+  habitLogs       HabitLog[]
+  events          Event[]
+  dailyEntries    DailyEntry[]
+  monthlyGoals    MonthlyGoal[]
+  dashboardWidgets DashboardWidget[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ─── Categories (user-customisable life areas) ──────────
+
+model Category {
+  id     String @id @default(uuid())
+  userId String @map("user_id")
+  name   String
+  color  String @default("#6366f1")
+  icon   String @default("folder")
+  sortOrder Int @default(0) @map("sort_order")
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks Task[]
+  habits Habit[]
+  events Event[]
+  monthlyGoals MonthlyGoal[]
+
+  @@unique([userId, name])
+  @@map("categories")
+}
+
+// ─── Daily Entries (mood, energy, reflection) ───────────
+
+model DailyEntry {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  date       DateTime @db.Date
+  mood       Int?     // 1-5 scale
+  energy     Int?     // 1-5 scale
+  focus      Int?     // 1-5 scale
+  reflection String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@map("daily_entries")
+}
+
+// ─── Tasks ──────────────────────────────────────────────
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+model Task {
+  id          String     @id @default(uuid())
+  userId      String     @map("user_id")
+  categoryId  String?    @map("category_id")
+  title       String
+  description String?    @db.Text
+  status      TaskStatus @default(TODO)
+  priority    Priority   @default(MEDIUM)
+  dueDate     DateTime?  @map("due_date") @db.Date
+  timeBlock   String?    @map("time_block") // e.g. "09:00-10:30"
+  createdAt   DateTime   @default(now()) @map("created_at")
+  updatedAt   DateTime   @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, dueDate])
+  @@index([userId, status])
+  @@map("tasks")
+}
+
+// ─── Habits ─────────────────────────────────────────────
+
+model Habit {
+  id             String  @id @default(uuid())
+  userId         String  @map("user_id")
+  categoryId     String? @map("category_id")
+  name           String
+  recurrenceRule String  @default("daily") @map("recurrence_rule") // daily, weekdays, weekly, custom
+  streak         Int     @default(0)
+  isActive       Boolean @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category?  @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  logs     HabitLog[]
+
+  @@map("habits")
+}
+
+model HabitLog {
+  id        String   @id @default(uuid())
+  habitId   String   @map("habit_id")
+  userId    String   @map("user_id")
+  date      DateTime @db.Date
+  completed Boolean  @default(false)
+  note      String?
+
+  habit Habit @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([habitId, date])
+  @@index([userId, date])
+  @@map("habit_logs")
+}
+
+// ─── Events / Calendar ──────────────────────────────────
+
+enum EventType {
+  APPOINTMENT
+  MEETING
+  REMINDER
+  DEADLINE
+  PERSONAL
+}
+
+model Event {
+  id          String    @id @default(uuid())
+  userId      String    @map("user_id")
+  categoryId  String?   @map("category_id")
+  title       String
+  description String?   @db.Text
+  startAt     DateTime  @map("start_at")
+  endAt       DateTime? @map("end_at")
+  allDay      Boolean   @default(false) @map("all_day")
+  type        EventType @default(PERSONAL)
+  recurrence  String?   // RRULE string for recurring events
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startAt])
+  @@map("events")
+}
+
+// ─── Monthly Goals ──────────────────────────────────────
+
+model MonthlyGoal {
+  id         String  @id @default(uuid())
+  userId     String  @map("user_id")
+  categoryId String? @map("category_id")
+  month      String  // "2026-03" format
+  objective  String
+  progress   Int     @default(0) // 0-100
+  notes      String? @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, month])
+  @@map("monthly_goals")
+}
+
+// ─── Dashboard Widgets ──────────────────────────────────
+
+model DashboardWidget {
+  id         String @id @default(uuid())
+  userId     String @map("user_id")
+  widgetType String @map("widget_type") // tasks, habits, calendar, mood, goals, streaks
+  position   Int    @default(0)
+  visible    Boolean @default(true)
+  config     Json?  // flexible widget-specific config
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("dashboard_widgets")
+}
